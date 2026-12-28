@@ -91,22 +91,22 @@ class HepdataConverterWSTestCase(TMPDirMixin, ExtendedTestCase):
     @insert_data_as_str('csv/table_1.csv')
     @insert_path('yaml_full')
     def test_convert_yaml_invalid_v1(self, hepdata_input_tar, csv_content, yaml_path):
-        with self.assertRaises(RuntimeError) as e:
-            r = self.app_client.get(
-                '/convert',
-                data=json.dumps({
-                    'input': hepdata_input_tar.decode('utf-8'),
-                    'options': {
-                        'input_format': 'yaml',
-                        'output_format': 'csv',
-                        'table': 'Table 1',
-                        'pack': True,
-                        'validator_schema_version': '1.0.0'
-                    }
-                }),
-                headers={'content-type': 'application/json'})
+        r = self.app_client.get(
+            '/convert',
+            data=json.dumps({
+                'input': hepdata_input_tar.decode('utf-8'),
+                'options': {
+                    'input_format': 'yaml',
+                    'output_format': 'csv',
+                    'table': 'Table 1',
+                    'pack': True,
+                    'validator_schema_version': '1.0.0'
+                }
+            }),
+            headers={'content-type': 'application/json'})
 
-        self.assertTrue("did not pass validation" in str(e.exception))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("did not pass validation", r.data.decode('utf-8'))
 
     def test_ping(self):
         r = self.app_client.get('/ping')

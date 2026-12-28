@@ -28,13 +28,22 @@ def ping():
 
 @api.route('/convert', methods=['GET'])
 def convert():
-    kwargs = request.get_json(force=True)
+    kwargs = request.get_json(force=True, silent=True)
+    if not isinstance(kwargs, dict) or 'input' not in kwargs or 'options' not in kwargs:
+        return Response('Invalid request payload: expected JSON object with "input" and "options".',
+                        status=400, mimetype='text/plain')
+
     input_tar = kwargs['input']
-    archive_name = kwargs['options'].get('filename', 'hepdata-converter-ws-data')
-    output_format = kwargs['options'].get('output_format', '')
+    options = kwargs.get('options') or {}
+    if not isinstance(options, dict):
+        return Response('Invalid request payload: "options" must be a JSON object.',
+                        status=400, mimetype='text/plain')
+
+    archive_name = options.get('filename', 'hepdata-converter-ws-data')
+    output_format = options.get('output_format', '')
 
     output, os_handle = BytesIO(), None
-    if output_format.lower() in SINGLEFILE_FORMATS or 'table' in kwargs['options']:
+    if output_format.lower() in SINGLEFILE_FORMATS or 'table' in options:
         os_handle, tmp_output = tempfile.mkstemp(suffix='.'+output_format if output_format else '')
     else:
         tmp_output = tempfile.mkdtemp()
@@ -44,8 +53,12 @@ def convert():
         conversion_input = os.path.abspath(tmp_dir)
         conversion_output = os.path.abspath(tmp_output)
 
-        with tarfile.open(mode="r:gz", fileobj=BytesIO(base64.b64decode(input_tar))) as tar:
-            tar.extractall(path=conversion_input)
+        try:
+            with tarfile.open(mode="r:gz", fileobj=BytesIO(base64.b64decode(input_tar))) as tar:
+                tar.extractall(path=conversion_input)
+        except Exception as exc:
+            current_app.logger.error('Failed to unpack conversion input: %s', exc)
+            return Response(f'Invalid input archive: {exc}', status=400, mimetype='text/plain')
 
         # one file - treat it as one file input format
         walked = list(os.walk(tmp_dir))
@@ -55,9 +68,13 @@ def convert():
         else:
             conversion_input = conversion_input + '/' + archive_name + '/'
 
-        hepdata_converter.convert(conversion_input,
-                                  conversion_output,
-                                  kwargs.get('options', {}))
+        try:
+            hepdata_converter.convert(conversion_input,
+                                      conversion_output,
+                                      options)
+        except Exception as exc:
+            current_app.logger.error('Conversion failed: %s', exc)
+            return Response(str(exc), status=400, mimetype='text/plain')
 
         if not os.path.isdir(conversion_output):
             output_format = output_format[:-1] if output_format == 'yoda1' else output_format
