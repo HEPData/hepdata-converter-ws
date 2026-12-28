@@ -13,7 +13,7 @@ api = Blueprint('api', __name__)
 
 __author__ = 'Michał Szostak'
 
-SINGLEFILE_FORMATS = ['root', 'yoda']
+SINGLEFILE_FORMATS = ['root', 'yoda', 'yoda1', 'yoda.h5']
 
 
 @api.route('/debug-sentry')
@@ -35,7 +35,7 @@ def convert():
 
     output, os_handle = BytesIO(), None
     if output_format.lower() in SINGLEFILE_FORMATS or 'table' in kwargs['options']:
-        os_handle, tmp_output = tempfile.mkstemp()
+        os_handle, tmp_output = tempfile.mkstemp(suffix='.'+output_format if output_format else '')
     else:
         tmp_output = tempfile.mkdtemp()
 
@@ -79,6 +79,7 @@ def convert():
                                   kwargs.get('options', {}))
 
         if not os.path.isdir(conversion_output):
+            output_format = output_format[:-1] if output_format == 'yoda1' else output_format
             archive_name = archive_name + '.' + output_format
 
         with tarfile.open(mode='w:gz', fileobj=output) as tar:
