@@ -2,6 +2,7 @@
 from io import BytesIO
 import base64
 import os
+from pathlib import PureWindowsPath
 import tarfile
 import tempfile
 from flask.globals import request
@@ -26,6 +27,19 @@ def ping():
     return Response('OK')
 
 
+def _extract_input(archive, destination):
+    # Older supported Python versions lack tarfile's data filter. Check both
+    # path separators and allow only plain files and directories on all versions.
+    for member in archive:
+        path = PureWindowsPath(member.name)
+        if path.anchor or '..' in path.parts or not (member.isfile() or member.isdir()):
+            raise ValueError('Expected regular files and directories with relative paths.')
+    if hasattr(tarfile, 'data_filter'):
+        archive.extractall(path=destination, filter='data')
+    else:
+        archive.extractall(path=destination)
+
+
 @api.route('/convert', methods=['GET'])
 def convert():
     kwargs = request.get_json(force=True, silent=True)
@@ -34,13 +48,18 @@ def convert():
                         status=400, mimetype='text/plain')
 
     input_tar = kwargs['input']
-    options = kwargs.get('options') or {}
+    options = kwargs['options']
     if not isinstance(options, dict):
         return Response('Invalid request payload: "options" must be a JSON object.',
                         status=400, mimetype='text/plain')
 
     archive_name = options.get('filename', 'hepdata-converter-ws-data')
     output_format = options.get('output_format', '')
+
+    for field, value in (('filename', archive_name), ('output_format', output_format)):
+        if not isinstance(value, str) or value in ('.', '..') or any(c in value for c in '/\\:\x00'):
+            return Response(f'Invalid request payload: "{field}" must be a string without path components.',
+                            status=400, mimetype='text/plain')
 
     output, os_handle = BytesIO(), None
     if output_format.lower() in SINGLEFILE_FORMATS or 'table' in options:
@@ -55,7 +74,7 @@ def convert():
 
         try:
             with tarfile.open(mode="r:gz", fileobj=BytesIO(base64.b64decode(input_tar))) as tar:
-                tar.extractall(path=conversion_input)
+                _extract_input(tar, conversion_input)
         except Exception as exc:
             current_app.logger.error('Failed to unpack conversion input: %s', exc)
             return Response(f'Invalid input archive: {exc}', status=400, mimetype='text/plain')

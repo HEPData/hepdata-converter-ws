@@ -2,33 +2,9 @@
 import base64
 from io import BytesIO
 import json
-import sys
 import tarfile
-import types
 import unittest
 from unittest.mock import patch
-
-# Allow running error-handling unit tests without optional runtime backends installed.
-if 'sentry_sdk' not in sys.modules:
-    try:
-        import sentry_sdk  # noqa: F401
-    except ImportError:
-        sentry_mod = types.ModuleType('sentry_sdk')
-        sentry_mod.init = lambda *args, **kwargs: None
-        integrations_mod = types.ModuleType('sentry_sdk.integrations')
-        flask_int_mod = types.ModuleType('sentry_sdk.integrations.flask')
-        flask_int_mod.FlaskIntegration = lambda *args, **kwargs: None
-        sys.modules['sentry_sdk'] = sentry_mod
-        sys.modules['sentry_sdk.integrations'] = integrations_mod
-        sys.modules['sentry_sdk.integrations.flask'] = flask_int_mod
-
-if 'hepdata_converter' not in sys.modules:
-    try:
-        import hepdata_converter  # noqa: F401
-    except ImportError:
-        hc_mod = types.ModuleType('hepdata_converter')
-        hc_mod.convert = lambda *args, **kwargs: None
-        sys.modules['hepdata_converter'] = hc_mod
 
 import hepdata_converter_ws
 
@@ -71,6 +47,45 @@ class ConvertErrorHandlingTestCase(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 400)
         self.assertIn('Invalid request payload', r.data.decode('utf-8'))
+
+    @patch('hepdata_converter_ws.api.hepdata_converter.convert')
+    def test_invalid_options_return_400_before_conversion(self, convert):
+        payload = _make_tar_gz_base64('submission.yaml', b'data')
+        for options in (None, False, 0, '', [], ['csv']):
+            with self.subTest(options=options):
+                response = self.client.get('/convert', json={'input': payload, 'options': options})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(b'"options"', response.data)
+                convert.assert_not_called()
+
+    @patch('hepdata_converter_ws.api.hepdata_converter.convert')
+    def test_empty_options_use_converter_defaults(self, convert):
+        payload = _make_tar_gz_base64('submission.yaml', b'data')
+        response = self.client.get('/convert', json={'input': payload, 'options': {}})
+        self.assertEqual(response.status_code, 200)
+        convert.assert_called_once()
+        self.assertEqual(convert.call_args[0][2], {})
+
+    def test_invalid_output_format_and_filename_return_400(self):
+        payload = _make_tar_gz_base64('submission.yaml', b'data')
+        for field in ('output_format', 'filename'):
+            for value in (None, False, 7, [], {}, 'nested/name'):
+                with self.subTest(field=field, value=value):
+                    response = self.client.get('/convert', json={'input': payload, 'options': {field: value}})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn(field.encode(), response.data)
+
+    def test_non_file_archive_member_returns_400(self):
+        buf = BytesIO()
+        with tarfile.open(mode='w:gz', fileobj=buf) as tar:
+            member = tarfile.TarInfo('shortcut')
+            member.type = tarfile.SYMTYPE
+            member.linkname = 'submission.yaml'
+            tar.addfile(member)
+        payload = base64.b64encode(buf.getvalue()).decode('ascii')
+        response = self.client.get('/convert', json={'input': payload, 'options': {}})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b'Invalid input archive', response.data)
 
     def test_invalid_archive_returns_400(self):
         r = self.client.get(
