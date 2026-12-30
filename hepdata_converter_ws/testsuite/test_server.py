@@ -6,6 +6,7 @@ from flask import jsonify, json
 from hepdata_converter.testsuite import insert_data_as_str, insert_path, TMPDirMixin, ExtendedTestCase
 
 import hepdata_converter_ws
+from hepdata_converter_ws.api import _extract_archive
 import unittest
 from hepdata_converter_ws.testsuite import insert_data_as_tar_base64, insert_data_as_tar
 
@@ -54,7 +55,7 @@ class HepdataConverterWSTestCase(TMPDirMixin, ExtendedTestCase):
                          headers={'content-type': 'application/json'})
 
         with tarfile.open(mode='r:gz', fileobj=BytesIO(r.data)) as tar:
-            tar.extractall(path=self.current_tmp)
+            _extract_archive(tar, self.current_tmp)
 
         self.assertDirsEqual(os.path.join(self.current_tmp, 'hepdata-converter-ws-data'), yaml_path)
 
@@ -78,7 +79,7 @@ class HepdataConverterWSTestCase(TMPDirMixin, ExtendedTestCase):
             headers={'content-type': 'application/json'})
 
         with tarfile.open(mode='r:gz', fileobj=BytesIO(r.data)) as tar:
-            tar.extractall(path=self.current_tmp)
+            _extract_archive(tar, self.current_tmp)
 
         self.assertEqual(len(os.listdir(self.current_tmp)), 1)
         output_file_path = os.path.join(self.current_tmp, os.listdir(self.current_tmp)[0])

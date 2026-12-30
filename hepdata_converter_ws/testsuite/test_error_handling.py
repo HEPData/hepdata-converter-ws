@@ -75,17 +75,35 @@ class ConvertErrorHandlingTestCase(unittest.TestCase):
                     self.assertEqual(response.status_code, 400)
                     self.assertIn(field.encode(), response.data)
 
-    def test_non_file_archive_member_returns_400(self):
-        buf = BytesIO()
-        with tarfile.open(mode='w:gz', fileobj=buf) as tar:
-            member = tarfile.TarInfo('shortcut')
-            member.type = tarfile.SYMTYPE
-            member.linkname = 'submission.yaml'
-            tar.addfile(member)
-        payload = base64.b64encode(buf.getvalue()).decode('ascii')
-        response = self.client.get('/convert', json={'input': payload, 'options': {}})
-        self.assertEqual(response.status_code, 400)
-        self.assertIn(b'Invalid input archive', response.data)
+    @patch('hepdata_converter_ws.api.hepdata_converter.convert')
+    @patch.object(tarfile.TarFile, 'extractall')
+    def test_invalid_archive_members_return_400_before_extraction(self, extractall, convert):
+        cases = (
+            ('../sibling/data.yaml', tarfile.REGTYPE),
+            ('tables/../data.yaml', tarfile.REGTYPE),
+            ('/data.yaml', tarfile.REGTYPE),
+            (r'..\data.yaml', tarfile.REGTYPE),
+            (r'C:\data.yaml', tarfile.REGTYPE),
+            ('shortcut', tarfile.SYMTYPE),
+            ('alias', tarfile.LNKTYPE),
+            ('pipe', tarfile.FIFOTYPE),
+        )
+        for name, kind in cases:
+            with self.subTest(name=name, kind=kind):
+                buf = BytesIO()
+                with tarfile.open(mode='w:gz', fileobj=buf) as tar:
+                    tar.addfile(tarfile.TarInfo('submission.yaml'))
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    if member.islnk() or member.issym():
+                        member.linkname = 'submission.yaml'
+                    tar.addfile(member)
+                payload = base64.b64encode(buf.getvalue()).decode('ascii')
+                response = self.client.get('/convert', json={'input': payload, 'options': {}})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(b'Invalid input archive', response.data)
+                extractall.assert_not_called()
+                convert.assert_not_called()
 
     def test_invalid_archive_returns_400(self):
         r = self.client.get(

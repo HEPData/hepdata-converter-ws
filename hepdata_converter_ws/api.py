@@ -27,13 +27,15 @@ def ping():
     return Response('OK')
 
 
-def _extract_input(archive, destination):
-    # Older supported Python versions lack tarfile's data filter. Check both
-    # path separators and allow only plain files and directories on all versions.
+def _extract_archive(archive, destination):
+    """Validate every member before extracting into a fresh directory."""
     for member in archive:
+        # PureWindowsPath understands both separators and drive prefixes even
+        # on Linux, so the same archive is accepted or rejected on every host.
         path = PureWindowsPath(member.name)
         if path.anchor or '..' in path.parts or not (member.isfile() or member.isdir()):
             raise ValueError('Expected regular files and directories with relative paths.')
+    # Older supported Python versions lack tarfile's data filter.
     if hasattr(tarfile, 'data_filter'):
         archive.extractall(path=destination, filter='data')
     else:
@@ -74,7 +76,7 @@ def convert():
 
         try:
             with tarfile.open(mode="r:gz", fileobj=BytesIO(base64.b64decode(input_tar))) as tar:
-                _extract_input(tar, conversion_input)
+                _extract_archive(tar, conversion_input)
         except Exception as exc:
             current_app.logger.error('Failed to unpack conversion input: %s', exc)
             return Response(f'Invalid input archive: {exc}', status=400, mimetype='text/plain')
